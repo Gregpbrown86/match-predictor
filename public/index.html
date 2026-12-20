@@ -220,7 +220,7 @@ function draw() {
     const s = (k) => b.bands[k] ? pct(b.bands[k].right / b.bands[k].n) : '-';
     parts.push(el('table', {}, el('tbody', {},
       row(`All picks, ${b.n.toLocaleString()} past games since ${b.from}`, pct(b.accuracy)), row('Strong picks', s('Strong')), row('Moderate picks', s('Moderate')), row('Close calls', s('Close call')),
-      ...(data.league.twoWay ? [] : [row('Tie picks', b.ties ? pct(b.tiesRight / b.ties) : '-')]), row('Before bookmaker odds are published', pct(b.noOdds)),
+      ...(b.ties ? [row('Tie picks', pct(b.tiesRight / b.ties))] : []), row('Before bookmaker odds are published', pct(b.noOdds)),
       row('For comparison: bookmaker favourite', pct(b.bookmaker)), row('For comparison: always picking the home team', pct(b.alwaysHome)))));
   }
   parts.push(el('h2', { textContent: 'Your live record' }), r.played

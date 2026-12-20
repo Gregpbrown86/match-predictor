@@ -1,11 +1,14 @@
 // Replays past seasons: node backtest.mjs [league]. Each season is predicted by
-// a model trained only on the seasons before it, so nothing here has seen the answers.
+// a model trained only on the seasons before it. Missing players are taken from each
+// team's previous game, because who really played is only known afterwards; "with
+// hindsight" shows the score when that is used anyway. The NFL test does use the
+// quarterback who started, as teams normally name him before the game.
 import { join } from 'node:path';
 import { currentSeason, DATA_DIR, FIRST_SEASON, loadPastAbsences, loadResults, readJson, writeJson } from './lib/data.mjs';
 import { fairOdds, loadNbaHistory, loadNflHistory } from './lib/espn.mjs';
 import { LEAGUES } from './lib/leagues.mjs';
-import { buildRows, pick, probabilities, train } from './lib/model.mjs';
-import { band, LIKELY_TIE, tieMargin } from './lib/settings.mjs';
+import { addKnownMissing, buildRows, pick, probabilities, train } from './lib/model.mjs';
+import { band, LIKELY_TIE, TIE_MARGIN } from './lib/settings.mjs';
 import { buildTwoWay, chances, trainTwoWay } from './lib/twoway.mjs';
 
 const FROM = 2018;
@@ -25,19 +28,23 @@ const show = (name, s) => console.log(name.padEnd(34), pct(s.accuracy), 'log los
 async function soccer(league, warnings) {
   const seasons = Array.from({ length: currentSeason() - FIRST_SEASON + 1 }, (_, i) => FIRST_SEASON + i);
   const matches = (await Promise.all(seasons.map((s) => loadResults(s, warnings, league)))).flat();
-  const { rows } = buildRows(matches, league.id === 'epl' ? await loadPastAbsences(warnings) : null);
+  const rows = addKnownMissing(buildRows(matches, league.id === 'epl' ? await loadPastAbsences(warnings) : null).rows);
   const tested = [];
   for (const season of seasons.filter((s) => s >= FROM)) {
     const model = train(rows.filter((r) => r.season < season));
     for (const r of rows.filter((x) => x.season === season && x.market)) {
-      tested.push({ ...r, app: probabilities(model, r.f, r.market, r.missing), own: probabilities(model, r.f, null, r.missing) });
+      tested.push({
+        ...r, app: probabilities(model, r.f, r.market, r.known), own: probabilities(model, r.f, null, r.known),
+        appHindsight: probabilities(model, r.f, r.market, r.missing), ownHindsight: probabilities(model, r.f, null, r.missing),
+        appPlain: probabilities(model, r.f, r.market), ownPlain: probabilities(model, r.f, null),
+      });
     }
   }
   const at = (m) => (p) => pick(p, m);
   console.log('Tie margin trade-off:');
   for (const m of [-1, 0, 0.04, 0.06, 0.08, 0.1, 0.12]) show(`  margin ${m}`, score(tested, (r) => r.app, at(m)));
   console.log('Absence effect:', train(rows).absence, train(rows).absenceWithOdds);
-  return { withOdds: tested, all: tested, choose: at(tieMargin(true, league.id)), chooseOwn: at(tieMargin(false, league.id)), favourite: at(-1) };
+  return { withOdds: tested, all: tested, choose: at(TIE_MARGIN), chooseOwn: at(TIE_MARGIN), favourite: at(-1) };
 }
 
 // Past NBA odds are only available one game at a time, so test on an even sample.
@@ -64,21 +71,23 @@ async function addNbaOdds(games) {
 async function twoWay(league, warnings) {
   const history = await (league.id === 'nba' ? loadNbaHistory : loadNflHistory)(warnings);
   if (league.id === 'nba') await addNbaOdds(history.games);
-  const { rows } = buildTwoWay(league.sport, history.games, history.absences);
+  const rows = addKnownMissing(buildTwoWay(league.sport, history.games, history.absences).rows);
   const tested = [];
   for (let season = FROM; season <= currentSeason(); season++) {
     const model = trainTwoWay(league.sport, rows.filter((r) => r.season < season));
     const none = { ...model, absence: [0, 0], absenceWithOdds: [0, 0] };
     for (const r of rows.filter((x) => x.season === season)) {
-      tested.push({ ...r, y: r.y ? 0 : 2, app: r.market && chances(model, r, r.market), own: chances(model, r, null), ownPlain: chances(none, r, null), appPlain: r.market && chances(none, r, r.market), market: r.market && [r.market[0], 0, r.market[1]] });
+      const fair = { ...r, missing: r.known };
+      tested.push({
+        ...r, y: r.y ? 0 : 2, app: r.market && chances(model, fair, r.market), own: chances(model, fair, null),
+        appHindsight: r.market && chances(model, r, r.market), ownHindsight: chances(model, r, null),
+        appPlain: r.market && chances(none, r, r.market), ownPlain: chances(none, r, null), market: r.market && [r.market[0], 0, r.market[1]],
+      });
     }
   }
   const full = trainTwoWay(league.sport, rows);
   console.log('weights', full);
   const choose = (p) => (p[0] >= p[2] ? 0 : 2), withOdds = tested.filter((r) => r.market);
-  show('own model, no player news', score(tested, (r) => r.ownPlain, choose));
-  show('own model', score(tested, (r) => r.own, choose));
-  show('with odds, no player news', score(withOdds, (r) => r.appPlain, choose));
   return { withOdds, all: tested, choose, chooseOwn: choose, favourite: choose };
 }
 
@@ -88,6 +97,10 @@ for (const league of LEAGUES.filter((l) => !process.argv[2] || l.id === process.
   const t = await (league.twoWay ? twoWay : soccer)(league, warnings);
   const final = score(t.withOdds, (r) => r.app, t.choose), own = score(t.all, (r) => r.own, t.chooseOwn), book = score(t.withOdds, (r) => r.market, t.favourite);
   show('APP', final); show('Before odds are published', own); show('Bookmaker favourite', book);
+  if (t.all.some((r) => r.missing)) {
+    show('APP, with hindsight', score(t.withOdds, (r) => r.appHindsight, t.choose)); show('APP, no player news', score(t.withOdds, (r) => r.appPlain, t.choose));
+    show('Before odds, with hindsight', score(t.all, (r) => r.ownHindsight, t.chooseOwn)); show('Before odds, no player news', score(t.all, (r) => r.ownPlain, t.chooseOwn));
+  }
   const bands = {};
   for (const r of t.withOdds) {
     const c = t.choose(r.app), b = (bands[band(r.app, c, league.twoWay)] ??= { n: 0, right: 0 });

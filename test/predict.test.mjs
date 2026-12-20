@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCsv } from '../lib/data.mjs';
-import { buildRows, pick, probabilities, train } from '../lib/model.mjs';
+import { addKnownMissing, buildRows, pick, probabilities, train } from '../lib/model.mjs';
 import { parseFeed, readNews } from '../lib/news.mjs';
 import { fairOdds, groupRounds, impliedChance, missingByGame } from '../lib/espn.mjs';
 import { chanceOut, listedOut, returnDate, sameName } from '../lib/predict.mjs';
+import { TIE_MARGIN } from '../lib/settings.mjs';
 import { buildTwoWay, chances, trainTwoWay } from '../lib/twoway.mjs';
 
 const now = new Date('2026-12-20T12:00:00Z');
@@ -52,6 +53,7 @@ test('tie rule', () => {
   assert.equal(pick([0.38, 0.3, 0.32], 0.1), 1);
   assert.equal(pick([0.5, 0.25, 0.25], 0.1), 0);
   assert.equal(pick([0.2, 0.25, 0.55], 0.1), 2);
+  assert.equal(pick([0.3, 0.4, 0.3], TIE_MARGIN), 0, 'the app never calls a tie, even when it is the likeliest result');
 });
 
 test('model: probabilities sum to 1, better and fuller sides do better, results never leak', () => {
@@ -69,6 +71,12 @@ test('model: probabilities sum to 1, better and fuller sides do better, results 
   assert.ok(probabilities(m, ratings.features('A', 'D'), null, [0.5, 0])[0] < p[0]);
   const changed = matches.map((x, i) => (i === matches.length - 1 ? { ...x, hg: 9 } : x));
   assert.deepEqual(buildRows(changed, null).rows.at(-1).f, rows.at(-1).f);
+});
+
+test('fair testing uses the previous game, never the game being predicted', () => {
+  const rows = [[2025, 'A', 'B', [0.1, 0.2]], [2025, 'B', 'A', [0.3, 0.4]], [2025, 'A', 'C', [0.5, 0.6]], [2025, 'A', 'B', null], [2026, 'A', 'B', [0.7, 0.8]]]
+    .map(([season, home, away, missing]) => ({ season, home, away, missing }));
+  assert.deepEqual(addKnownMissing(rows).map((r) => r.known), [null, [0.2, 0.1], null, [0.5, 0.3], null]);
 });
 
 test('CSV parsing handles quotes', () => {

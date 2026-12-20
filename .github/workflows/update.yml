@@ -34,6 +34,8 @@ jobs:
           path: data
           key: data-${{ github.run_id }}
           restore-keys: data-
+      # The restored copy can hold older accuracy figures than the repository.
+      - run: git checkout -- data/backtest*.json
       - run: node site.mjs
       - uses: actions/cache/save@v6
         with:
