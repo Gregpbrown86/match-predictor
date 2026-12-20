@@ -64,8 +64,7 @@ const CALLS = [['Win', 'Loss'], ['Tie', 'Tie'], ['Loss', 'Win']];
 const loaded = new Map(); // league id -> latest answer
 const errors = new Map(); // league id -> why its last update failed
 // Tabs that gather one kind of pick from every league.
-const PICKS = [{ id: 'strong', name: 'Strong picks', band: 'Strong' }, { id: 'close', name: 'Close calls', band: 'Close call' },
-  { id: 'ties', name: 'Likely ties', ties: true }]; // football only
+const PICKS = [{ id: 'strong', name: 'Strong picks', band: 'Strong' }, { id: 'close', name: 'Close calls', band: 'Close call' }];
 let when = 'all'; // chosen date: all, later, or a day such as 2026-12-20
 let leagues = [], league, data, round; // league = id of the open tab, round = chosen button in the second row
 
@@ -90,7 +89,7 @@ function game(g, tab) {
   const market = w.market ? spread(g, w.market) : 'Not published yet, so this pick is less certain';
   return el('details', { className: 'game', id: `${g.league.id}-${g.id}` },
     el('summary', {}, el('span', { className: 'soft', textContent: time }), el('div', {}, tab ? el('div', { className: 'soft', textContent: g.league.name }) : null, side(g.home, h), side(g.away, a)),
-      el('div', { className: 'conf' }, el('strong', { textContent: !tab ? g.confidence : tab.ties ? `${pct(g.p[1])} tie` : `${pct(g.p[g.choice])} chance` }), ' See why')),
+      el('div', { className: 'conf' }, el('strong', { textContent: !tab ? g.confidence : `${pct(g.p[g.choice])} chance` }), ' See why')),
     el('div', { className: 'why' },
       el('table', {}, el('tbody', {},
         row('Chance of each result', spread(g, g.p)),
@@ -151,7 +150,7 @@ function drawDates(games, redraw) {
 const GROUP_SIZE = 8;
 // Groups of eight within each day, soonest first, each led by its most likely pick.
 function groupCards(games, tab) {
-  const chance = (g) => g.p[tab.ties ? 1 : g.choice];
+  const chance = (g) => g.p[g.choice];
   const days = new Map(), out = [];
   for (const g of games) days.set(dayKey(g.kickoff), [...(days.get(dayKey(g.kickoff)) ?? []), g]);
   for (const [key, list] of days) {
@@ -160,7 +159,7 @@ function groupCards(games, tab) {
       const group = list.slice(i, i + GROUP_SIZE);
       const best = group.reduce((x, y) => (chance(y) > chance(x) ? y : x));
       if (list.length > GROUP_SIZE) cards.push(el('h3', { textContent: `Group ${i / GROUP_SIZE + 1}` }));
-      if (group.length > 1) cards.push(el('div', { className: 'best', textContent: tab.ties ? 'Most likely tie in this group' : 'Strongest pick in this group' }));
+      if (group.length > 1) cards.push(el('div', { className: 'best', textContent: 'Strongest pick in this group' }));
       cards.push(game(best, tab), ...group.filter((g) => g !== best).map((g) => game(g, tab)));
     }
     const name = key === inDays(0) ? 'Today, ' : key === inDays(1) ? 'Tomorrow, ' : '';
@@ -175,20 +174,18 @@ function showCards(cards) {
 }
 // One kind of pick from every league, soonest first.
 function drawPicks(tab) {
-  const covered = leagues.filter((l) => !tab.ties || !l.twoWay);
-  const ready = covered.filter((l) => loaded.has(l.id)), waiting = covered.filter((l) => !loaded.has(l.id) && !errors.has(l.id));
-  const all = ready.flatMap((l) => loaded.get(l.id).games).filter((g) => (tab.ties ? g.likelyTie : g.confidence === tab.band) && Date.parse(g.kickoff) > Date.now())
+  const ready = leagues.filter((l) => loaded.has(l.id)), waiting = leagues.filter((l) => !loaded.has(l.id) && !errors.has(l.id));
+  const all = ready.flatMap((l) => loaded.get(l.id).games).filter((g) => g.confidence === tab.band && Date.parse(g.kickoff) > Date.now())
     .sort((a, b) => a.kickoff.localeCompare(b.kickoff));
   const inLeague = (g) => round === 'all' || g.league.id === round;
   drawDates(all.filter(inLeague), () => drawPicks(tab));
   const dated = all.filter(onDate), count = (id) => dated.filter((g) => g.league.id === id).length;
-  drawButtons([['all', `${tab.ties ? 'All leagues' : 'All sports'} (${dated.length})`], ...ready.map((l) => [l.id, `${l.name} (${count(l.id)})`])], () => drawPicks(tab));
+  drawButtons([['all', `All sports (${dated.length})`], ...ready.map((l) => [l.id, `${l.name} (${count(l.id)})`])], () => drawPicks(tab));
   const games = dated.filter(inLeague);
   showCards(groupCards(games, tab));
   const stale = ready.filter((l) => errors.has(l.id) || isOld(loaded.get(l.id))).map((l) => l.name);
-  const missing = covered.filter((l) => !loaded.has(l.id) && errors.has(l.id)).map((l) => l.name);
+  const missing = leagues.filter((l) => !loaded.has(l.id) && errors.has(l.id)).map((l) => l.name);
   $('status').replaceChildren(...[
-    tab.ties ? el('div', { textContent: 'Football games with the highest chance of a tie. Win and Loss still show the single most likely result, because a tie is rarely the favourite.' }) : null,
     waiting.length ? el('div', { textContent: `Still getting ${waiting.map((l) => l.name).join(', ')}…` }) : null,
     missing.length ? el('div', { className: 'warn', textContent: `Could not load ${missing.join(', ')}. ${HELP}` }) : null,
     stale.length ? el('div', { className: 'warn', textContent: `NOT UP TO DATE: ${stale.join(', ')}. ${HELP}` }) : null,
@@ -196,10 +193,10 @@ function drawPicks(tab) {
   ].filter(Boolean));
   const oldest = ready.map((l) => loaded.get(l.id).made).sort()[0];
   $('updated').textContent = oldest ? `Updated ${new Date(oldest).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : '';
-  const past = (l) => { const b = loaded.get(l.id).backtest; return tab.ties ? b?.likelyTies : b?.bands[tab.band]; };
+  const past = (l) => loaded.get(l.id).backtest?.bands[tab.band];
   const rows = ready.map((l) => [l.name, past(l)]).filter(([, b]) => b);
-  $('record').replaceChildren(...(rows.length ? [el('h2', { textContent: tab.ties ? 'How often games like these tied in the past' : `How often ${tab.name.toLowerCase()} were right in past games` }),
-    el('table', {}, el('tbody', {}, ...rows.map(([name, b]) => row(name, `${pct(b.right / b.n)} of ${b.n.toLocaleString()}${tab.ties ? `, compared with ${pct(b.usual)} of all games` : ''}`))))] : []));
+  $('record').replaceChildren(...(rows.length ? [el('h2', { textContent: `How often ${tab.name.toLowerCase()} were right in past games` }),
+    el('table', {}, el('tbody', {}, ...rows.map(([name, b]) => row(name, `${pct(b.right / b.n)} of ${b.n.toLocaleString()}`))))] : []));
 }
 function draw() {
   drawDates(data.games, draw);
@@ -250,7 +247,7 @@ const picksTab = () => PICKS.find((t) => t.id === league);
 // One league at a time: the news source refuses too many searches at once.
 let loadingAll = null;
 function loadAll() {
-  loadingAll ??= (async () => { for (const l of [...leagues].sort((a, b) => (picksTab()?.ties ? a.twoWay - b.twoWay : 0))) await load(l.id, !loaded.has(l.id)); })().finally(() => { loadingAll = null; });
+  loadingAll ??= (async () => { for (const l of leagues) await load(l.id, !loaded.has(l.id)); })().finally(() => { loadingAll = null; });
 }
 function show() {
   if (picksTab()) return drawPicks(picksTab());

@@ -8,7 +8,7 @@ import { currentSeason, DATA_DIR, FIRST_SEASON, loadPastAbsences, loadResults, r
 import { fairOdds, loadNbaHistory, loadNflHistory } from './lib/espn.mjs';
 import { LEAGUES } from './lib/leagues.mjs';
 import { addKnownMissing, buildRows, pick, probabilities, train } from './lib/model.mjs';
-import { band, LIKELY_TIE, TIE_MARGIN } from './lib/settings.mjs';
+import { band, TIE_MARGIN } from './lib/settings.mjs';
 import { buildTwoWay, chances, trainTwoWay } from './lib/twoway.mjs';
 
 const FROM = 2018;
@@ -106,11 +106,9 @@ for (const league of LEAGUES.filter((l) => !process.argv[2] || l.id === process.
     const c = t.choose(r.app), b = (bands[band(r.app, c, league.twoWay)] ??= { n: 0, right: 0 });
     b.n++; b.right += c === r.y;
   }
-  const likely = t.withOdds.filter((r) => r.app[1] >= LIKELY_TIE);
-  const likelyTies = league.twoWay ? null : { n: likely.length, right: likely.filter((r) => r.y === 1).length, usual: t.withOdds.filter((r) => r.y === 1).length / t.withOdds.length };
   const alwaysHome = t.all.filter((r) => r.y === 0).length / t.all.length;
   console.log('Always home', pct(alwaysHome), 'actual ties', pct(t.all.filter((r) => r.y === 1).length / t.all.length), Object.entries(bands).map(([k, b]) => `${k} ${pct(b.right / b.n)} of ${b.n}`).join(', '), warnings);
   await writeJson(join(DATA_DIR, league.id === 'epl' ? 'backtest.json' : `backtest-${league.id}.json`), {
-    made: new Date().toISOString(), ...final, noOdds: own.accuracy, noOddsN: own.n, bookmaker: book.accuracy, alwaysHome, from: FROM, bands, likelyTies,
+    made: new Date().toISOString(), ...final, noOdds: own.accuracy, noOddsN: own.n, bookmaker: book.accuracy, alwaysHome, from: FROM, bands,
   });
 }
