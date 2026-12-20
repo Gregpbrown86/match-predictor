@@ -1,0 +1,55 @@
+# Refreshes the online version every hour. Free for public repositories.
+name: Update predictions
+on:
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Downloads from finished seasons and the record of past picks.
+      - uses: actions/cache/restore@v6
+        with:
+          path: data
+          key: data-${{ github.run_id }}
+          restore-keys: data-
+      - run: node site.mjs
+      - uses: actions/cache/save@v6
+        with:
+          path: data
+          key: data-${{ github.run_id }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
+      # Once a day, store the record of picks in the repository. This also stops
+      # GitHub pausing the schedule, which it does after 60 days without changes.
+      - name: Save the record of picks
+        run: |
+          [ "$(git log -1 --format=%cd --date=format:%F)" = "$(date -u +%F)" ] && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/predictions*.json
+          git diff --cached --quiet || { git commit -m 'Save record of picks'; git push; }

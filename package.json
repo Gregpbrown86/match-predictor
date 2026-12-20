@@ -1,0 +1,1 @@
+{"name":"epl-predictor","private":true,"type":"module","scripts":{"start":"node server.mjs","backtest":"node backtest.mjs","test":"node --test"}}

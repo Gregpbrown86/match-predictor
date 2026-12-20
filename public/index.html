@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match Predictor</title>
+<link rel="icon" href="/icon.ico">
+<style>
+:root { color-scheme: light dark; --bg:#f5f6f3; --card:#fff; --ink:#18211c; --soft:#5b675f; --line:#dde2dc; --win:#14693c; --winbg:#dcefe2; --tie:#7a5200; --tiebg:#f8eaca; --warn:#8d2f1c; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111613; --card:#1a211d; --ink:#e9eeea; --soft:#a0ada4; --line:#2d3731; --win:#8fdcad; --winbg:#1b3f2a; --tie:#f0cd80; --tiebg:#463612; --warn:#f2a391; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 "Segoe UI",system-ui,sans-serif; }
+main { max-width:780px; margin:0 auto; padding:28px 16px 60px; }
+header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+h1 { font-size:26px; margin:0; } h2 { font-size:17px; margin:34px 0 8px; } h3 { font-size:15px; font-weight:600; margin:22px 0 8px; color:var(--soft); }
+.soft { color:var(--soft); font-size:14px; }
+button { font:inherit; color:inherit; cursor:pointer; }
+nav { display:flex; gap:8px; margin:20px 0 4px; flex-wrap:wrap; }
+nav button { border:1px solid var(--line); background:var(--card); border-radius:8px; padding:7px 14px; }
+nav button[aria-pressed=true] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+.filter { margin-top:12px; } .filter:empty { display:none; } .filter button, .filter select { font:inherit; font-size:14px; padding:4px 12px; }
+.filter select { color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; }
+.filter button[aria-pressed=true], .filter select.chosen { background:var(--winbg); color:var(--win); border-color:var(--win); }
+:focus-visible { outline:2px solid var(--win); outline-offset:2px; }
+details.game { background:var(--card); border:1px solid var(--line); border-radius:10px; margin:8px 0; }
+.group { border-top:2px solid var(--line); margin-top:34px; } .group:first-child { border-top:0; margin-top:0; } .group h2 { margin:18px 0 8px; }
+.best { color:var(--win); font-size:14px; font-weight:600; } .best + details.game { border:2px solid var(--win); margin-top:4px; }
+summary { list-style:none; cursor:pointer; padding:12px 16px; display:grid; grid-template-columns:76px 1fr 118px; gap:12px; align-items:center; }
+summary::-webkit-details-marker { display:none; }
+.side { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:3px 0; }
+.side b { font-weight:600; }
+.tag { font-size:13px; font-weight:700; border-radius:6px; padding:2px 0; width:58px; text-align:center; color:var(--soft); }
+.tag.Win { color:var(--win); background:var(--winbg); } .tag.Tie { color:var(--tie); background:var(--tiebg); }
+.conf { text-align:right; font-size:14px; color:var(--soft); } .conf strong { display:block; color:var(--ink); font-weight:600; }
+.why { border-top:1px solid var(--line); padding:14px 16px 16px; font-size:15px; }
+table { border-collapse:collapse; width:100%; } th,td { text-align:left; padding:5px 12px 5px 0; vertical-align:top; } th { font-weight:400; color:var(--soft); width:42%; }
+.cols { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:14px; } .cols h4 { margin:0 0 4px; font-size:14px; }
+ul { margin:0; padding-left:18px; } li { margin:4px 0; overflow-wrap:anywhere; } a { color:inherit; }
+.warn { color:var(--warn); font-size:14px; }
+@media (max-width:560px) { main { padding-top:18px; } nav { gap:6px; margin-top:12px; } nav button { font-size:15px; padding:8px 11px; } .filter button, .filter select { padding:7px 11px; }
+  summary { grid-template-columns:64px 1fr; padding:12px; } .conf { grid-column:2; text-align:left; } .conf strong { display:inline; } .cols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Match Predictor</h1><span class="soft" id="updated"></span></header>
+  <nav id="leagues" aria-label="League"></nav>
+  <nav id="dates" class="filter" aria-label="Date"></nav>
+  <nav id="rounds" class="filter" aria-label="Round or league"></nav>
+  <div id="status" role="status" class="soft">Getting the latest results, injuries, odds and news…</div>
+  <div id="games"></div>
+  <section id="record"></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+// The online version (built by site.mjs) reads ready-made files, refreshed hourly.
+const ONLINE = 'online' in document.documentElement.dataset;
+const HELP = ONLINE ? 'This usually fixes itself at the next hourly update.' : 'Check your internet connection, then close and reopen the app.';
+const isOld = (answer) => answer.warnings.length > 3 || (ONLINE && Date.now() - Date.parse(answer.made) > 4 * 3600_000);
+// Builds elements with text only, so headlines can never inject markup.
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
+const pct = (x) => `${Math.round(100 * x)}%`;
+const CALLS = [['Win', 'Loss'], ['Tie', 'Tie'], ['Loss', 'Win']];
+const loaded = new Map(); // league id -> latest answer
+const errors = new Map(); // league id -> why its last update failed
+// Tabs that gather one kind of pick from every league.
+const PICKS = [{ id: 'strong', name: 'Strong picks', band: 'Strong' }, { id: 'close', name: 'Close calls', band: 'Close call' },
+  { id: 'ties', name: 'Likely ties', ties: true }]; // football only
+let when = 'all'; // chosen date: all, later, or a day such as 2026-12-20
+let leagues = [], league, data, round; // league = id of the open tab, round = chosen button in the second row
+
+const favours = (g, v, small, big) => Math.abs(v) < small ? 'Even' : `${Math.abs(v) > big ? 'Clearly favours' : 'Slightly favours'} ${v > 0 ? g.home : g.away}`;
+const row = (name, value) => el('tr', {}, el('th', { scope: 'row', textContent: name }), el('td', { textContent: value }));
+
+const spread = (g, p) => `${g.home} ${pct(p[0])}, ${g.league.twoWay ? '' : `tie ${pct(p[1])}, `}${g.away} ${pct(p[2])}`;
+function people(g, team, list) {
+  const items = list.map((p) => el('li', {}, `${p.name}: ${p.out >= 1 ? 'out' : `${pct(p.out)} chance of missing out`}`, el('div', { className: 'soft', textContent: p.note })));
+  return el('div', {}, el('h4', { textContent: `${team} absences` }), items.length ? el('ul', {}, ...items) : el('div', { className: 'soft', textContent: g.league.officialInjuries ? 'No regular players reported missing' : 'None found in recent headlines' }));
+}
+function headlines(team, list) {
+  return el('div', {}, el('h4', { textContent: `${team} headlines` }), list.length
+    ? el('ul', {}, ...list.map((n) => el('li', {}, el('a', { href: n.link, target: '_blank', rel: 'noopener noreferrer', textContent: n.title }), el('span', { className: 'soft', textContent: ` ${n.source}` }))))
+    : el('div', { className: 'soft', textContent: 'Nothing relevant in the last five days' }));
+}
+// tab = the gathering tab the card is shown in, if any.
+function game(g, tab) {
+  const [h, a] = CALLS[g.choice], w = g.why;
+  const side = (team, call) => el('div', { className: 'side' }, el('b', { textContent: team }), el('span', { className: `tag ${call}`, textContent: call }));
+  const time = new Date(g.kickoff).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const market = w.market ? spread(g, w.market) : 'Not published yet, so this pick is less certain';
+  return el('details', { className: 'game', id: `${g.league.id}-${g.id}` },
+    el('summary', {}, el('span', { className: 'soft', textContent: time }), el('div', {}, tab ? el('div', { className: 'soft', textContent: g.league.name }) : null, side(g.home, h), side(g.away, a)),
+      el('div', { className: 'conf' }, el('strong', { textContent: !tab ? g.confidence : tab.ties ? `${pct(g.p[1])} tie` : `${pct(g.p[g.choice])} chance` }), ' See why')),
+    el('div', { className: 'why' },
+      el('table', {}, el('tbody', {},
+        row('Chance of each result', spread(g, g.p)),
+        row('Team strength', favours(g, w.strength, 0.15, 0.9)), row('Recent form', favours(g, w.form, 0.03, 0.12)), ...(w.rest == null ? [] : [row('Rest between games', favours(g, w.rest, 0.05, 0.4))]),
+        row('Missing players', favours(g, w.absences, 0.04, 0.18)), row('Club news', favours(g, w.mood, 0.1, 0.7)), row('Bookmakers', market))),
+      el('div', { className: 'cols' }, people(g, g.home, w.homeOut), people(g, g.away, w.awayOut), headlines(g.home, w.homeNews), headlines(g.away, w.awayNews))));
+}
+// "Gameweek 17", or the dates a round covers when the league does not number them.
+function roundLabel(r) {
+  const games = data.games.filter((g) => g.round === r);
+  if (games[0].roundLabel) return games[0].roundLabel;
+  if (data.league.roundName) return `${data.league.roundName} ${r}`;
+  const [from, to] = [games[0], games.at(-1)].map((g) => new Date(g.kickoff).toLocaleDateString([], { day: 'numeric', month: 'short' }));
+  return from === to ? from : `${from} to ${to}`;
+}
+function drawButtons(choices, redraw) {
+  $('rounds').replaceChildren(...choices.map(([value, label]) => {
+    const b = el('button', { type: 'button', textContent: label, onclick: () => { round = value; redraw(); } });
+    b.setAttribute('aria-pressed', value === round);
+    return b;
+  }));
+}
+const dayOf = (g) => new Date(g.kickoff).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+// Cards with a heading for each day.
+function dayCards(games) {
+  const out = []; let day;
+  for (const g of games) {
+    if (dayOf(g) !== day) out.push(el('h3', { textContent: day = dayOf(g) }));
+    out.push(game(g));
+  }
+  return out;
+}
+const dayKey = (date) => new Date(date).toLocaleDateString('en-CA'); // 2026-12-20, in this computer's time zone
+const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return dayKey(d); };
+const onDate = (g) => when === 'all' || (when === 'later' ? dayKey(g.kickoff) > inDays(1) : dayKey(g.kickoff) === when);
+// "All dates", "Today" and "Tomorrow" buttons, plus a list of later days.
+function drawDates(games, redraw) {
+  const today = inDays(0), tomorrow = inDays(1), counts = new Map();
+  if (/^\d/.test(when) && when < today) when = 'all'; // the app stayed open past midnight
+  for (const g of games) counts.set(dayKey(g.kickoff), (counts.get(dayKey(g.kickoff)) ?? 0) + 1);
+  const button = (value, label, n) => {
+    const b = el('button', { type: 'button', textContent: `${label} (${n})`, onclick: () => { when = value; redraw(); } });
+    b.setAttribute('aria-pressed', value === when);
+    return b;
+  };
+  const later = [...counts].filter(([d]) => d > tomorrow).sort(([a], [b]) => a.localeCompare(b));
+  const name = (d) => new Date(`${d}T12:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  const isLater = when === 'later' || (/^\d/.test(when) && when > tomorrow);
+  if (isLater && when !== 'later' && !counts.has(when)) later.push([when, 0]); // keep the chosen day listed in a tab without games on it
+  const list = el('select', { className: isLater ? 'chosen' : '', onchange: () => { when = list.value; redraw(); } },
+    el('option', { value: '', textContent: 'Later dates', disabled: true, hidden: true }),
+    el('option', { value: 'later', textContent: `All later dates (${later.reduce((s, [, n]) => s + n, 0)})` }),
+    ...later.map(([d, n]) => el('option', { value: d, textContent: `${name(d)} (${n})` })));
+  list.setAttribute('aria-label', 'Later dates');
+  list.value = isLater ? when : '';
+  $('dates').replaceChildren(button('all', 'All dates', games.length), button(today, 'Today', counts.get(today) ?? 0), button(tomorrow, 'Tomorrow', counts.get(tomorrow) ?? 0), ...(later.length ? [list] : []));
+}
+const GROUP_SIZE = 8;
+// Groups of eight within each day, soonest first, each led by its most likely pick.
+function groupCards(games, tab) {
+  const chance = (g) => g.p[tab.ties ? 1 : g.choice];
+  const days = new Map(), out = [];
+  for (const g of games) days.set(dayKey(g.kickoff), [...(days.get(dayKey(g.kickoff)) ?? []), g]);
+  for (const [key, list] of days) {
+    const cards = [];
+    for (let i = 0; i < list.length; i += GROUP_SIZE) {
+      const group = list.slice(i, i + GROUP_SIZE);
+      const best = group.reduce((x, y) => (chance(y) > chance(x) ? y : x));
+      if (list.length > GROUP_SIZE) cards.push(el('h3', { textContent: `Group ${i / GROUP_SIZE + 1}` }));
+      if (group.length > 1) cards.push(el('div', { className: 'best', textContent: tab.ties ? 'Most likely tie in this group' : 'Strongest pick in this group' }));
+      cards.push(game(best, tab), ...group.filter((g) => g !== best).map((g) => game(g, tab)));
+    }
+    const name = key === inDays(0) ? 'Today, ' : key === inDays(1) ? 'Tomorrow, ' : '';
+    out.push(el('section', { className: 'group' }, el('h2', { textContent: name + dayOf(list[0]) }), ...cards));
+  }
+  return out;
+}
+function showCards(cards) {
+  const open = [...document.querySelectorAll('details[open]')].map((d) => d.id);
+  $('games').replaceChildren(...cards);
+  for (const id of open) { const card = document.getElementById(id); if (card) card.open = true; } // keep what is being read open
+}
+// One kind of pick from every league, soonest first.
+function drawPicks(tab) {
+  const covered = leagues.filter((l) => !tab.ties || !l.twoWay);
+  const ready = covered.filter((l) => loaded.has(l.id)), waiting = covered.filter((l) => !loaded.has(l.id) && !errors.has(l.id));
+  const all = ready.flatMap((l) => loaded.get(l.id).games).filter((g) => (tab.ties ? g.likelyTie : g.confidence === tab.band) && Date.parse(g.kickoff) > Date.now())
+    .sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+  const inLeague = (g) => round === 'all' || g.league.id === round;
+  drawDates(all.filter(inLeague), () => drawPicks(tab));
+  const dated = all.filter(onDate), count = (id) => dated.filter((g) => g.league.id === id).length;
+  drawButtons([['all', `${tab.ties ? 'All leagues' : 'All sports'} (${dated.length})`], ...ready.map((l) => [l.id, `${l.name} (${count(l.id)})`])], () => drawPicks(tab));
+  const games = dated.filter(inLeague);
+  showCards(groupCards(games, tab));
+  const stale = ready.filter((l) => errors.has(l.id) || isOld(loaded.get(l.id))).map((l) => l.name);
+  const missing = covered.filter((l) => !loaded.has(l.id) && errors.has(l.id)).map((l) => l.name);
+  $('status').replaceChildren(...[
+    tab.ties ? el('div', { textContent: 'Football games with the highest chance of a tie. Win and Loss still show the single most likely result, because a tie is rarely the favourite.' }) : null,
+    waiting.length ? el('div', { textContent: `Still getting ${waiting.map((l) => l.name).join(', ')}…` }) : null,
+    missing.length ? el('div', { className: 'warn', textContent: `Could not load ${missing.join(', ')}. ${HELP}` }) : null,
+    stale.length ? el('div', { className: 'warn', textContent: `NOT UP TO DATE: ${stale.join(', ')}. ${HELP}` }) : null,
+    !games.length && !waiting.length ? el('div', { textContent: `No ${tab.name.toLowerCase()} ${when === 'all' ? 'in the upcoming games' : 'for this date'}.` }) : null,
+  ].filter(Boolean));
+  const oldest = ready.map((l) => loaded.get(l.id).made).sort()[0];
+  $('updated').textContent = oldest ? `Updated ${new Date(oldest).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+  const past = (l) => { const b = loaded.get(l.id).backtest; return tab.ties ? b?.likelyTies : b?.bands[tab.band]; };
+  const rows = ready.map((l) => [l.name, past(l)]).filter(([, b]) => b);
+  $('record').replaceChildren(...(rows.length ? [el('h2', { textContent: tab.ties ? 'How often games like these tied in the past' : `How often ${tab.name.toLowerCase()} were right in past games` }),
+    el('table', {}, el('tbody', {}, ...rows.map(([name, b]) => row(name, `${pct(b.right / b.n)} of ${b.n.toLocaleString()}${tab.ties ? `, compared with ${pct(b.usual)} of all games` : ''}`))))] : []));
+}
+function draw() {
+  drawDates(data.games, draw);
+  if (when === 'all') drawButtons([...new Set(data.games.map((g) => g.round))].map((r) => [r, roundLabel(r)]), draw);
+  else $('rounds').replaceChildren();
+  const games = data.games.filter(when === 'all' ? (g) => g.round === round : onDate);
+  showCards(dayCards(games));
+  // Many failures at once means no connection: say that once, not per source.
+  const notes = isOld(data)
+    ? [`NOT UP TO DATE: these picks use older data. ${HELP}`]
+    : data.warnings;
+  $('status').replaceChildren(...notes.map((t) => el('div', { className: 'warn', textContent: t })));
+  if (!games.length) $('status').append(data.games.length ? 'No games on this date.' : 'No upcoming games are scheduled.');
+  if (!data.league.officialInjuries) $('status').append(el('div', { textContent: 'No free official injury list exists for this league. Absences here come from news headlines, and bookmaker odds cover the rest.' }));
+  $('updated').textContent = `Updated ${new Date(data.made).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`;
+  const r = data.record, b = data.backtest, parts = [el('h2', { textContent: `How often it is right: ${data.league.name}` })];
+  if (b) {
+    const s = (k) => b.bands[k] ? pct(b.bands[k].right / b.bands[k].n) : '-';
+    parts.push(el('table', {}, el('tbody', {},
+      row(`All picks, ${b.n.toLocaleString()} past games since ${b.from}`, pct(b.accuracy)), row('Strong picks', s('Strong')), row('Moderate picks', s('Moderate')), row('Close calls', s('Close call')),
+      ...(data.league.twoWay ? [] : [row('Tie picks', b.ties ? pct(b.tiesRight / b.ties) : '-')]), row('Before bookmaker odds are published', pct(b.noOdds)),
+      row('For comparison: bookmaker favourite', pct(b.bookmaker)), row('For comparison: always picking the home team', pct(b.alwaysHome)))));
+  }
+  parts.push(el('h2', { textContent: 'Your live record' }), r.played
+    ? el('div', {}, el('p', { textContent: `${r.right} of ${r.played} correct` }), el('ul', {}, ...r.recent.map((m) => el('li', { textContent: `${m.ok ? 'Right' : 'Wrong'}: ${m.home} ${m.hg}-${m.ag} ${m.away}, picked ${['home win', 'tie', 'away win'][m.choice]}` }))))
+    : el('p', { className: 'soft', textContent: 'Picks are saved before kickoff and scored here once matches finish.' }));
+  $('record').replaceChildren(...parts);
+}
+async function load(id, fresh) {
+  try {
+    const res = await fetch(ONLINE ? `data/${id}.json` : `/api/predictions?league=${id}${fresh ? '&fresh' : ''}`, { cache: 'no-cache' });
+    if (ONLINE && !res.ok) throw new Error('the picks could not be downloaded');
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    body.games = body.games.filter((g) => Date.parse(g.kickoff) > Date.now());
+    const recovered = errors.delete(id);
+    const changed = recovered || loaded.get(id)?.made !== body.made;
+    for (const g of body.games) g.league = body.league;
+    loaded.set(id, body);
+    if (changed && (id === league || picksTab())) show();
+  } catch (err) {
+    errors.set(id, err.message);
+    if (picksTab()) show();
+    if (id === league) $('status').replaceChildren(el('div', { className: 'warn', textContent: `Could not update: ${err.message}. Check your internet connection, then close and reopen the app.` }));
+  }
+}
+const picksTab = () => PICKS.find((t) => t.id === league);
+// One league at a time: the news source refuses too many searches at once.
+let loadingAll = null;
+function loadAll() {
+  loadingAll ??= (async () => { for (const l of [...leagues].sort((a, b) => (picksTab()?.ties ? a.twoWay - b.twoWay : 0))) await load(l.id, !loaded.has(l.id)); })().finally(() => { loadingAll = null; });
+}
+function show() {
+  if (picksTab()) return drawPicks(picksTab());
+  data = loaded.get(league);
+  if (!data.games.some((g) => g.round === round)) round = data.games[0]?.round;
+  draw();
+}
+function choose(id) {
+  league = id; round = picksTab() ? 'all' : undefined;
+  scrollTo(0, 0);
+  localStorage.setItem('league', id);
+  $('leagues').replaceChildren(...[...leagues, ...PICKS].map((l) => {
+    const b = el('button', { type: 'button', textContent: l.name, onclick: () => { if (l.id !== league) choose(l.id); } });
+    b.setAttribute('aria-pressed', l.id === id);
+    return b;
+  }));
+  if (picksTab()) { show(); loadAll(); return; }
+  if (loaded.has(id)) show();
+  else {
+    for (const part of ['dates', 'rounds', 'games', 'record', 'updated']) $(part).replaceChildren();
+    $('status').textContent = 'Getting the latest results, injuries, odds and news…';
+  }
+  load(id, !loaded.has(id)); // the first look at a league always fetches the latest data
+}
+fetch(ONLINE ? 'data/leagues.json' : '/api/leagues', { cache: 'no-cache' }).then((r) => r.json()).then((list) => {
+  leagues = list;
+  const last = localStorage.getItem('league');
+  choose([...list, ...PICKS].some((l) => l.id === last) ? last : list[0].id);
+}).catch(() => { $('status').textContent = 'Could not load the picks. Check your internet connection, then close and reopen the app.'; });
+const refresh = () => { if (league && !document.querySelector('details[open]')) { if (picksTab()) loadAll(); else load(league); } };
+if (ONLINE) document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }); // phones keep apps open in the background
+else new EventSource('/api/open'); // tells the app this window is open; it shuts down once closed
+setInterval(refresh, 10 * 60_000);
+</script>
+</body>
+</html>
