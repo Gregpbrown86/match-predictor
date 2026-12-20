@@ -53,9 +53,9 @@ ul { margin:0; padding-left:18px; } li { margin:4px 0; overflow-wrap:anywhere; }
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-// The online version (built by site.mjs) reads ready-made files, refreshed hourly.
+// The online version (built by site.mjs) reads ready-made files, refreshed every 15 minutes.
 const ONLINE = 'online' in document.documentElement.dataset;
-const HELP = ONLINE ? 'This usually fixes itself at the next hourly update.' : 'Check your internet connection, then close and reopen the app.';
+const HELP = ONLINE ? 'This usually fixes itself at the next update, within about half an hour.' : 'Check your internet connection, then close and reopen the app.';
 const isOld = (answer) => answer.warnings.length > 3 || (ONLINE && Date.now() - Date.parse(answer.made) > 4 * 3600_000);
 // Builds elements with text only, so headlines can never inject markup.
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };

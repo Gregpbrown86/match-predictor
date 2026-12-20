@@ -1,8 +1,8 @@
-# Refreshes the online version every hour. Free for public repositories.
+# Refreshes the online version every 15 minutes (GitHub may start late). Free for public repositories.
 name: Update predictions
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '7,22,37,52 * * * *'
   push:
     branches: [main]
   workflow_dispatch:

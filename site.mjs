@@ -1,5 +1,5 @@
 // Builds the online (phone) version into the "site" folder: the same page plus
-// one ready-made file of predictions per league. GitHub runs this every hour.
+// one ready-made file of predictions per league. GitHub runs this every 15 minutes.
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR, readJson, withOldestAllowed, writeJson } from './lib/data.mjs';
